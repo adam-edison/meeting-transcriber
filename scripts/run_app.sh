@@ -7,6 +7,13 @@
 #   path and launches it itself; opening the in-tree bundle there would
 #   confuse macOS LaunchServices about which one to use for TCC.
 #
+# --deploy: Copy the signed bundle to the Applications folder as
+#   "Meeting Transcriber - Dev Build.app" and launch that copy. macOS keeps
+#   permissions and LaunchServices registration tied to the app's path, so a
+#   copy launched from /Applications gets its own grants. Existing grants on
+#   that path survive rebuilds because the bundle is updated in place. Set
+#   MT_DEPLOY_APP to use another destination path.
+#
 # MT_SIGN_ADHOC=1: sign ad hoc (identity "-") with the same entitlements and no
 #   provisioning profile, instead of a keychain certificate. For the VM lane
 #   (.github/workflows/e2e-vm.yml), whose golden image grants by bundle
@@ -17,9 +24,11 @@
 set -euo pipefail
 
 BUILD_ONLY=false
+DEPLOY=false
 for arg in "$@"; do
     case "$arg" in
         --build-only) BUILD_ONLY=true ;;
+        --deploy) DEPLOY=true ;;
         *) echo "Unknown argument: $arg" >&2; exit 2 ;;
     esac
 done
@@ -32,6 +41,7 @@ BUILD_BINARY="$SPM_DIR/.build/release/MeetingTranscriber"
 APP_BUNDLE="$SPM_DIR/.build/MeetingTranscriber-Dev.app"
 APP_MACOS="$APP_BUNDLE/Contents/MacOS"
 APP_BINARY="$APP_MACOS/MeetingTranscriber"
+DEPLOY_BUNDLE="${MT_DEPLOY_APP:-/Applications/Meeting Transcriber - Dev Build.app}"
 INFO_PLIST="$SPM_DIR/Sources/Info.plist"
 # shellcheck source=lib/bundle-ids.sh
 source "$SCRIPT_DIR/lib/bundle-ids.sh"
@@ -150,6 +160,42 @@ else
 fi
 verify_signing "$APP_BUNDLE"
 
+if [ "$DEPLOY" = true ]; then
+    # Refuse while a deployed copy is running: replacing the bundle under a live
+    # process swaps files the running app still reads, and `open` would only
+    # activate the old process instead of starting the new build.
+    if pgrep -f "$DEPLOY_BUNDLE/Contents/MacOS/MeetingTranscriber" >/dev/null; then
+        echo "ERROR: $DEPLOY_BUNDLE is running. Quit it, then run this script again." >&2
+        exit 1
+    fi
+
+    echo "Deploying to $DEPLOY_BUNDLE..."
+    mkdir -p "$(dirname "$DEPLOY_BUNDLE")"
+    if [ -d "$DEPLOY_BUNDLE" ]; then
+        # Update in place: macOS keys permission grants on the bundle path, so
+        # delete+copy would drop the grants made to this copy.
+        rsync -a --delete "$APP_BUNDLE/" "$DEPLOY_BUNDLE/"
+    else
+        ditto "$APP_BUNDLE" "$DEPLOY_BUNDLE"
+    fi
+
+    # The copy should carry the build's signature unchanged. If the built
+    # bundle verifies but the copy does not, re-sign the deployed copy with
+    # the same identity. A linker-signed ad-hoc bundle (no certificate in the
+    # keychain) fails `codesign --verify` in the build tree too, so that case
+    # is not a copy problem.
+    if codesign --verify "$APP_BUNDLE" 2>/dev/null && ! codesign --verify "$DEPLOY_BUNDLE" 2>/dev/null; then
+        if [ -n "$SIGNING_IDENTITY" ]; then
+            codesign --force --sign "$SIGNING_IDENTITY" --entitlements "$SIGNING_ENTITLEMENTS" "$DEPLOY_BUNDLE" \
+                || { echo "codesign failed for deployed $DEPLOY_BUNDLE" >&2; exit 1; }
+            echo "  Re-signed deployed copy with: $SIGNING_IDENTITY (+ entitlements)"
+        else
+            echo "  WARNING: deployed copy failed the signature check and there is no identity to re-sign it."
+        fi
+    fi
+    echo "Deployed: $DEPLOY_BUNDLE"
+fi
+
 if [ "$BUILD_ONLY" = true ]; then
     echo "Bundle ready: $APP_BUNDLE"
     exit 0
@@ -160,4 +206,6 @@ echo "Starting Meeting Transcriber..."
 # Launch via `open` so macOS LaunchServices properly registers the app
 # (required for notification permissions, etc.).
 # The app discovers the project root by walking up from the executable.
-open -W "$APP_BUNDLE"
+LAUNCH_APP="$APP_BUNDLE"
+[ "$DEPLOY" = true ] && LAUNCH_APP="$DEPLOY_BUNDLE"
+open -W "$LAUNCH_APP"
