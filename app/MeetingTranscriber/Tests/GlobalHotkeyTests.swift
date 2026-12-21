@@ -171,20 +171,7 @@ final class MicMuteMenuTests: XCTestCase {
         XCTAssertTrue(toggled)
     }
 
-    func testItemFallsBackToCommandMWithNoShortcutSet() {
-        let shortcut = makeView {}.micMuteItemShortcut
-        XCTAssertEqual(shortcut.key.character, "m")
-        XCTAssertEqual(shortcut.modifiers, .command)
-    }
-
-    func testASetShortcutReplacesCommandM() {
-        let set = KeyboardShortcut("p", modifiers: [.option, .command])
-        let shortcut = makeView(shortcut: set) {}.micMuteItemShortcut
-        XCTAssertEqual(shortcut.key.character, "p")
-        XCTAssertEqual(shortcut.modifiers, [.option, .command])
-    }
-
-    func testLabelStaysPlainWithAShortcutSet() {
+    func testMenuBuildsWithAShortcutSet() {
         let shortcut = KeyboardShortcut("p", modifiers: [.option, .command])
         XCTAssertNoThrow(try makeView(shortcut: shortcut) {}.inspect().find(button: "Mute Mic in Recording"))
     }
@@ -327,7 +314,9 @@ final class GlobalHotkeyRegistrarTests: XCTestCase {
 
     /// Delivers a hotkey press the way Carbon does, to the handler on the
     /// dispatcher target, carrying the ID of the registration it is for.
-    private func press(signature: OSType = GlobalHotkey.carbonSignature) throws {
+    private func press(
+        signature: OSType = GlobalHotkey.carbonSignature, id: UInt32 = GlobalHotkey.carbonID,
+    ) throws {
         var event: EventRef?
         XCTAssertEqual(
             CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), 0, EventAttributes(kEventAttributeNone), &event),
@@ -335,7 +324,7 @@ final class GlobalHotkeyRegistrarTests: XCTestCase {
         )
         let created = try XCTUnwrap(event)
         defer { ReleaseEvent(created) }
-        var id = EventHotKeyID(signature: signature, id: GlobalHotkey.carbonID)
+        var id = EventHotKeyID(signature: signature, id: id)
         XCTAssertEqual(
             SetEventParameter(
                 created, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
@@ -366,6 +355,17 @@ final class GlobalHotkeyRegistrarTests: XCTestCase {
         XCTAssertTrue(try registrar.register(makeHotkey()) { presses += 1 })
         try press(signature: 0x4F54_4852)
         XCTAssertEqual(presses, 0)
+    }
+
+    func testAPressForAnotherHotkeysIDIsIgnored() throws {
+        let registrar = GlobalHotkeyRegistrar(id: 7)
+        addTeardownBlock { @MainActor in registrar.unregister() }
+        var presses = 0
+        XCTAssertTrue(try registrar.register(makeHotkey()) { presses += 1 })
+        try press(id: 8)
+        XCTAssertEqual(presses, 0)
+        try press(id: 7)
+        XCTAssertEqual(presses, 1)
     }
 
     func testACombinationThisProcessAlreadyHoldsIsRefused() throws {

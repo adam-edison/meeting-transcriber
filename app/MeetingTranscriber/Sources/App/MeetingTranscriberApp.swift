@@ -129,6 +129,7 @@ struct MeetingTranscriberApp: App {
         #endif
         _appState = State(initialValue: state)
         AppDelegate.install(state)
+        state.activateMenuShortcuts()
         let updater = MenuStageProgressUpdater()
         updater.observe { [weak state] in state?.pipelineQueue }
         _menuProgressUpdater = State(initialValue: updater)
@@ -249,6 +250,9 @@ struct MeetingTranscriberApp: App {
         }
         .onReceive(NotificationCenter.default.publisher(for: .closeSettings)) { _ in
             closeWindow(id: "settings")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .showRecordApp)) { _ in
+            bringWindowToFront(id: "record-app")
         }
         .task {
             await appState.engines.preloadActiveModel()

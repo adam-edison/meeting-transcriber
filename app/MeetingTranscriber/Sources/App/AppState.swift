@@ -86,6 +86,9 @@ final class AppState {
     /// Live captions without a recording.
     let standaloneCaptions: StandaloneCaptionsController
 
+    /// Global shortcuts for the menu-bar actions; see `AppState+MenuShortcuts`.
+    let menuShortcuts: MenuShortcutController
+
     #if !APPSTORE
         /// Debug RPC server lifecycle (launch gate, settings-driven start/stop,
         /// token rotation), extracted into its own controller. `AppState` supplies
@@ -193,6 +196,7 @@ final class AppState {
         self.standaloneCaptions = Self.makeStandaloneCaptions(
             settings: settings, coordinator: liveTranscription, watching: watching, notifier: notifier, capture: standaloneCapture,
         )
+        self.menuShortcuts = MenuShortcutController(settings: settings, notifier: notifier)
 
         #if !APPSTORE
             // Not trailing-closure: `isEnabled` is the first param (the other two
