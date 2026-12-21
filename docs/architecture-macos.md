@@ -28,7 +28,7 @@ Native SwiftUI menu bar application that orchestrates meeting detection, recordi
                          │                  │  DebugRPCServer          │
                          │                  │  127.0.0.1:9876          │
                          │                  │  /state /healthz /metrics│
-                         │                  │  /screenshot             │
+                         │                  │  /screenshot /log        │
                          │                  │  /action/openSettings    │
                          │                  │  /action/closeSettings   │
                          │                  │  /v1/* (automation API)  │
@@ -162,7 +162,7 @@ belongs lower, or the part that needs it belongs higher.
 | `A11yID.swift` | Shared accessibility-identifier namespace — one constant per control, referenced by the view modifier, ViewInspector tests, and the `/ui/press` allowlist |
 | `SettingsView.swift` | Settings window — `NavigationSplitView` shell (sidebar of tabs) hosting eight topic-grouped sub-views in `Sources/App/Settings/` |
 | `Settings/GeneralSettingsView.swift` | Startup (Launch at login, Start watching when the app opens = `AppSettings.autoWatch`) · Mode (Record-only) · Apps to Watch (Teams/Zoom/Webex/Browser/WeChat/Tencent Meeting/FaceTime/WhatsApp/Slack/Discord) · Detection (Poll Interval, Grace Period) |
-| `Settings/AudioSettingsView.swift` | Microphone (device, start muted, mute mic shortcut) · VAD (enabled + threshold) · Echo · Per-Channel Indicator |
+| `Settings/AudioSettingsView.swift` | Microphone (device, start muted, mute mic shortcut, boost the built-in mic when another app uses voice processing) · VAD (enabled + threshold) · Echo · Per-Channel Indicator |
 | `Settings/LiveTranscriptFileSettings.swift` | Captions settings rows for the live transcript file: the toggle, its hover help and the folder button |
 | `Settings/MicMuteHotkeyRow.swift` | Settings row that captures the shortcut toggling mic mute during a recording |
 | `Settings/TranscriptionSettingsView.swift` | ASR engine picker · engine-specific options · model status · Vocabulary section |
@@ -182,6 +182,9 @@ belongs lower, or the part that needs it belongs higher.
 | `Settings/RecordingStorageLimitRows.swift` | The storage-limit toggle, stepper and status line (usage, what cannot be deleted yet, pending deletion) under recording retention |
 | `Settings/CompressExistingRecordingsRows.swift` | "Compress Existing Recordings" under recording storage: the button, its confirmation, progress with Cancel and the last run's summary, over the compactor's explicit run (`CompressExistingRecordingsState`, one per `PipelineController`) |
 | `Settings/OutputSettingsView+ExportCombinedRecording.swift` | "Export Combined Recording" under recording storage: the button, status and Cancel over `CombinedRecordingExport` (one per `PipelineController`), and the system open and save panels behind `CombinedRecordingExportPanels` |
+| `Settings/OutputSettingsView+KeepCombinedRecording.swift` | The "Keep combined recording" row under Recording Storage: toggle + its explanation of what dropping the mix keeps/loses |
+| `CombinedRecordingExport.swift` | "Export Combined Recording": one export at a time; rebuilds or copies the `_mix` file under the output folder's security scope, state only (never registered, so retention never sees the exported file) |
+| `CombinedRecordingExportPlan.swift` | What "Export Combined Recording" makes of the user-picked files: rebuild the mix from app+mic tracks and the sidecar's mic delay, or copy it when the recording still has one |
 | `Settings/OpenAIConnectionSection.swift` | Connection Settings section: selected connection's endpoint and API key, collapsed Advanced group (key placement, sampling overrides) and its `OpenAIAdvancedDisclosure` state |
 | `Settings/OpenAIConnectionControls.swift` | Saved OpenAI-compatible connection picker with Add/Delete/Rename buttons |
 | `Settings/OpenAIConnectionPrompts.swift` | State of the Add and Rename (name prompt) and Delete confirmation dialogs |
@@ -257,6 +260,9 @@ belongs lower, or the part that needs it belongs higher.
 | `TerminationFlush.swift` | What AppKit waits for between a quit request and process exit, so a quit can't land before the pending pipeline-snapshot write reaches disk |
 | `DualSourceRecorder.swift` | Orchestrates AudioTapLib capture + mic, mixes tracks |
 | `DualSourceRecorder+TapPIDs.swift` | Which processes a recording taps, split out of `DualSourceRecorder` to stay under the line cap |
+| `DualSourceRecorder+RawArrayGain.swift` | Hands the raw-array boost's remembered start gains to the capture at recording start and stores what it earned at stop, both only while `AppSettings.boostQuietBuiltInMic` is on (issue #1090) |
+| `MicRawArrayGainStore.swift` | The per-device-UID store of the raw-array boost's earned gain (Core, `UserDefaults`-backed), read at recording start and written after it stops so a call on the built-in mic's raw array starts where the last one settled instead of climbing from the default |
+| `MicRawArrayGainStore+Gains.swift` | `MicRawArrayGainStore`'s reads and writes, clamping every value into `AudioCaptureConfiguration.micRawArrayGainRangeDB` and dropping a non-finite one |
 | `RecordingResult.swift` | `RecordingResult` and `CaptureFormat`, the value types of a finished recording, split out of `DualSourceRecorder` (line cap) |
 | `MicMuteLog.swift` | Mute times of a recording still in progress, persisted beside its tracks so a recovered job can explain and filter them |
 | `MicDelayNormalisation.swift` | Turns a microphone that started before the app tap (issue #693) back into the alignment every downstream consumer already understands |
@@ -327,6 +333,7 @@ belongs lower, or the part that needs it belongs higher.
 | `RecordingRetentionRegistry.swift` | The list of relocated recordings retention may delete (`retained_recordings.json`), the only thing the cleaner acts on |
 | `RecordingStorageLimitPolicy.swift` | Pure storage-limit step (clear, warn, wait, delete), the oldest-first pick, and the stored warning that says which recordings a delete may take |
 | `PipelineQueue+OrphanRecovery.swift` | Orphaned-recording recovery for `PipelineQueue`: the staging scan and the jobs it creates |
+| `PipelineQueue+Uploads.swift` | Which job owns an uploaded file (keyed on `PipelineJob.uploadID`, never on path) and failing restored upload jobs whose upload was already deleted, instead of silently dropping them |
 | `PipelineQueue+EchoBleed.swift` | Warns when a dual-source recording carries the same speech on both tracks (loudspeaker bleeding into the microphone) — measurement half of the echo mitigation (issue #581) |
 | `PipelineQueue+EchoCancellation.swift` | Removes the far end from the microphone track before anything reads it — cancellation half of the echo mitigation, the other branch of `EchoRemedy` |
 | `EchoBleedDetector.swift` | Decides `.notMeasured` / `.clean` / `.affected` for a dual-source recording, from per-10s-window envelope correlation between the two tracks |
@@ -419,10 +426,13 @@ belongs lower, or the part that needs it belongs higher.
 | `SpeakerMatcher+Editing.swift` | Rename, delete and merge for Known Voices and the debug RPC, each routed through `mutateDB` |
 | `SpeakerMatcher+UnreadableDB.swift` | Tells a missing `speakers.json` apart from one that exists but can't be used, and whether a change actually reached disk |
 | `LiveSpeakerMatcher.swift` | Actor for real-time speaker matching per finalized live-caption utterance; same WeSpeaker CoreML model as batch path; caches mask frame count in `UserDefaults` for fast cold start |
+| `VoiceChangeDetector.swift` | Finds where the voice on a live-caption channel changes, from short overlapping enrolled-voice-match windows, so a caption line can end where its speaker actually stops rather than at a word count or pause |
 | `StoredSpeaker.swift` | Codable speaker DB entry model (centroid + FIFO embeddings + metadata) |
 | `DiarizationProcess.swift` | Diarization result types, DiarizationProvider protocol, speaker assignment (standard + dual-track) |
 | `SpeakerCountRange.swift` | Optional minimum and maximum speaker count a diarization run is asked for (Offline only) |
 | `SpeakerBoundPicker.swift` | Menu for one speaker bound: "Any", then each count up to the mode's cap (Settings and the naming dialog's re-run) |
+| `ProtocolTemplateID.swift` | Which meeting-notes template a job or the default setting names (built-in vs. a Markdown file by name), persisted as a single string so an unknown value falls back to the built-in with a warning instead of failing to decode the whole queue |
+| `ProtocolTemplates.swift` | Template name validation/naming rules, the template store, and the `protocol_prompt.md` migration (one file for the three, since they change together) |
 | `ProtocolGenerator.swift` | Shared protocol utilities: `ProtocolGenerating` protocol, prompts, file I/O, `ProtocolError` |
 | `ProtocolGenerator+PromptTitle.swift` | The meeting title as the prompt receives it (`promptTitle(from:)`): one line, capped, without a Teams title's organisation and account, nil when nothing names the meeting |
 | `MeetingNotesFailure.swift` | The kind of a meeting-notes failure, decided from the `ProtocolError` case, with the notification's fixed sentence and the sign-in hint |
@@ -437,6 +447,18 @@ belongs lower, or the part that needs it belongs higher.
 | `OpenAIConnection.swift` | One saved OpenAI-compatible connection (key in the Keychain) |
 | `RecordingSidecar.swift` | Metadata sidecar written next to recordings in record-only mode |
 | `RecordingFileSuffix.swift` | Filename suffix constants for dual-source recordings (`_app.wav`, `_mic.wav`, `_mix.wav`) |
+| `RecordingCompaction.swift` | After a job reaches `.done` (or at launch, or "Compress Existing Recordings"), converts a finished recording's WAV tracks to FLAC and/or drops its combined `_mix` file when "Keep combined recording" is off; works only off `RecordingRetentionRegistry` entries, never a folder listing, and commits each track in one crash-safe main-actor turn |
+| `RecordingCompaction+FileSystem.swift` | The live file-system primitives a compaction run uses: file facts via `lstat`, a never-replacing `renameExclusive` (`RENAME_EXCL`, falling back to link+unlink, then a checked rename), the leftover-partial-copy sweep, and sidecar rewriting after a rename |
+| `RecordingCompaction+MixDrop.swift` | The mix-drop part of a run: proves and removes a two-track recording's combined file only after `KeptMixProof` rebuilds it exactly from the two tracks and the sidecar's mic delay |
+| `RecordingCompaction+Registry.swift` | Small registry queries a compaction run needs (whether a request has work, whether an entry still lists a WAV track, the awaiting count for `/state`) |
+| `RecordingCompaction+Track.swift` | Encodes, verifies and commits one WAV track's FLAC copy, then removes the source WAV last |
+| `RecordingCompaction+Types.swift` | `RecordingCompaction.Context` (what a run needs from the queue/controller) and `RequestedRun` (idle/waiting/running, for Settings) |
+| `RecordingCompactionPlan.swift` | Pure selection rules: which registry entries a compaction request takes and what to do with each track, given entries, held paths, settings, the clock and file facts |
+| `RecordingCompactionWorker.swift` | Off-main-actor file work of a compaction run (encode, verify, sync, sweep, mix proof) behind an injectable `Steps` struct for testing |
+| `KeptMixPolicy.swift` | Pure decision of whether a compaction run may attempt to remove a two-track recording's combined `_mix` file (`AppSettings.keepCombinedRecording` off); every answer but `.attempt` keeps the mix |
+| `KeptRecordingCodecProbe.swift` | Probes once per launch whether this Mac can write/read back native FLAC (via the same `KeptRecordingCompressor.prepare` the compactor uses), caching `KeptRecordingCodecStatus` in memory |
+| `KeptRecordingCompressor.swift` | Writes a lossless FLAC copy of a finished WAV track to a hidden partial, decodes it back and compares every sample before the caller commits it; refuses non-integer PCM or non-native-FLAC output |
+| `RelocatedAudioRepoint.swift` | Repoints a restored job's audio paths at the output folder when its snapshot still names staging paths stage 3 already emptied (the snapshot write can lag the move) |
 | `SilentRecordingMonitor.swift` | Pure state machine detecting fully-silent recordings (both channels below threshold) |
 | `ChannelHealthMonitor.swift` | Pure state machine for per-channel asymmetric silence detection (one channel live, other dead) — levels + hysteresis, drives the menu-bar tint |
 | `ChannelHealthController.swift` | `@Observable` controller polling channel dBFS levels and driving `ChannelHealthMonitor` |
@@ -489,6 +511,7 @@ belongs lower, or the part that needs it belongs higher.
 | `tools/audiotap/Sources/DeliveredRateTracker.swift` | Measures the rate the tap is actually delivering, so a device that renegotiates its nominal rate in place (without a default-device change) is still followed (issue #673) |
 | `tools/audiotap/Sources/AppTapSession.swift` | Owns one tap attempt's HAL resources (tap, aggregate device, IOProc) and their release ordering, injectable for testing without hardware |
 | `tools/audiotap/Sources/MicCaptureHandler.swift` | AVAudioEngine → WAV |
+| `tools/audiotap/Sources/MicCaptureError.swift` | Why a microphone capture could not start or produced nothing: no input device, an invalid hardware format, or the first start not returning within its deadline (issue #778) |
 | `tools/audiotap/Sources/MicCaptureHandler+Restart.swift` | Mic-side device-change restart path: off-main-queue, generation-tagged, deadline-bounded attempts (issue #588; same pattern as `AppAudioCapture+Restart`) |
 | `tools/audiotap/Sources/MicCaptureHandler+FirstStart.swift` | The first engine start under a deadline (issue #778), since bringing up an engine can loop inside AVFAudio and never return |
 | `tools/audiotap/Sources/MicCaptureHandler+Mute.swift` | Silences/restores the track from the next buffer on without reopening the input, which is what can wedge a Bluetooth headset (issues #693, #588) |
@@ -496,6 +519,8 @@ belongs lower, or the part that needs it belongs higher.
 | `tools/audiotap/Sources/MicCaptureHandler+DebugFault.swift` | Debug fault injection for the e2e lanes (issues #379, #724/#706), split from `MicCaptureHandler` (line cap); inert unless the fault-injection build enables it |
 | `tools/audiotap/Sources/MicCaptureStall.swift` | The microphone's stall as the capture layer reports it (issues #724, #706): released after going without audio for the whole budget |
 | `tools/audiotap/Sources/MicCaptureProgressPolicy.swift` | What a microphone capture that has not delivered should do next |
+| `tools/audiotap/Sources/MicDeliveryMonitor.swift` | Follows one engine's buffers for a rate departure or a run of exact zeros, pure arithmetic safe on the render thread, plus the policy (`MicDeliveryPolicy`) and bounded rebuild plan (`MicDeliveryWatch`) for an engine that keeps delivering after its device went away with neither notification saying so (issue #1107) |
+| `tools/audiotap/Sources/MicCaptureHandler+Delivery.swift` | Reads `MicDeliveryMonitor`'s findings at each progress check, acts on `MicDeliveryPolicy`'s verdict (rebuild, rebuild on the system default once budget is nearly spent, keep, or report unrecovered), split from `MicCaptureHandler` (line cap) |
 | `tools/audiotap/Sources/MicMuteTimeline.swift` | When the microphone was muted, in seconds of the written track; saved at each toggle so recovery can close a mute left open by a crash |
 | `tools/audiotap/Sources/MicEngineSession.swift` | Everything mic capture that touches `AVAudioEngine`/CoreAudio, behind a protocol so `MicCaptureHandler` is testable without hardware; one session = one engine lifetime, discarded and rebuilt on restart |
 | `tools/audiotap/Sources/MicConfigurationChangePolicy.swift` | Whether a configuration change on a pinned microphone engine has to restart it (issues #706, #724) |
@@ -504,6 +529,11 @@ belongs lower, or the part that needs it belongs higher.
 | `tools/audiotap/Sources/DefaultInputListenerRegistrar.swift` | Registers/removes the mic handler's listener for default-input-device changes, as a seam so a test can watch it without reaching a real device |
 | `tools/audiotap/Sources/MicChannelMap.swift` | Decides when a discrete multi-channel mic input needs an explicit converter `channelMap` — `AVAudioConverter`'s implicit downmix silently writes digital silence for most non-stereo layouts |
 | `tools/audiotap/Sources/MicConverterFactory.swift` | Builds the tap → WAV converter for one mic capture, applying `MicChannelMap`'s explicit channel selection when needed |
+| `tools/audiotap/Sources/MicRawArrayDetector.swift` | Recognises the built-in mic's voice-processing 3-channel raw-array state by transport type and channel count, so `MicChannelMap`'s channel-0 selection can be told from a normal multi-channel device and routed to the makeup gain below (issue #1090) |
+| `tools/audiotap/Sources/MicRawArrayGain.swift` | Realtime-safe makeup gain for a raw-array mic session: adapts on speech-only windows toward a target dBFS with slew limiting and a per-sample peak limiter, since the raw array's channel 0 arrives 26–53 dB below the normal 1ch signal and transcribes to nothing unlifted (issue #1090) |
+| `tools/audiotap/Sources/MicRawArrayGainMemory.swift` | `MicRawArrayGainMemory` (per-device start/settled gain bookkeeping) and `MicRawArrayGainTracker` (builds each session's `MicRawArrayGain` from the remembered start gain, collects what it earned at teardown) |
+| `tools/audiotap/Sources/MicChannelLevelProbe.swift` | Per-channel RMS of a raw-array session's raw tap buffer over its first few seconds, since channel 0 alone cannot tell a quiet array element from a quiet room; backs the unconditional channel-0 diagnostic log line (issue #1090) |
+| `tools/audiotap/Sources/MicCaptureHandler+ChannelDiagnostics.swift` | The raw-array state and diagnostics of a session on the explicit channel-0 path, split from `MicCaptureHandler` (line cap): latches whether the recording entered the raw array, logs the channel-0 line and per-channel levels, and applies `MicRawArrayGain` to the converted track |
 | `tools/audiotap/Sources/AudioCaptureSession.swift` | Orchestrator (start/stop, computes micDelay) |
 | `tools/audiotap/Sources/AudioCaptureConfiguration.swift` | What one capture records and how — the single list a new capture option is added to |
 | `tools/audiotap/Sources/LiveOnlyChannels.swift` | The channels a caption-only capture opens for its live sinks, writing no file |
@@ -573,10 +603,15 @@ belongs lower, or the part that needs it belongs higher.
 | `DebugRPCServer+Log.swift` | `GET /log` handler: the app's own recent unified-log entries via `OSLogStore(scope: .currentProcessIdentifier)`, read off the main actor, one read at a time |
 | `DebugRPCServer+MeetingNotes.swift` | `POST /v1/jobs/<id>/notes/retry`, `POST /v1/jobs/notes/retry` and `POST /v1/jobs/notes/generate`, wired through `MeetingNotesActions` |
 | `SpeakerDBActions.swift` | Outcome and closure types of the speaker-DB `/action/*` routes (line-cap split from `DebugRPCServer.swift`) |
+| `DebugRPCServer+Upload.swift` | `POST /v1/upload` admission and wiring (`UploadActions`): accepts an audio/video file, streams it to the uploads folder, and enqueues it as a job on request; a server built without a store answers 404 |
+| `DebugRPCServer+SettingsWindow.swift` | `POST /action/openSettings` / `/action/closeSettings` handlers, split out of `DebugRPCServer.swift` for its line cap |
 | `KeyboardInjection.swift` | Types text into the app's own UI via posted key events (not an AX set-value, which wouldn't fire a SwiftUI `TextField` binding) — backs `POST /ui/type` |
 | `MouseInjection.swift` | Clicks a point in the app's own UI via posted mouse events (real hit-testing, unlike some `kAXPressAction` controls that report success without effect) — backs `POST /ui/press` `"via":"click"` |
 | `HTTPRequest.swift` | Minimal HTTP/1.1 request parsing for `DebugRPCServer` (pure value type, line-cap split) |
 | `HTTPResponse.swift` | Minimal HTTP/1.1 response serialization for `DebugRPCServer` (pure value type, line-cap split) |
+| `UploadStore.swift` | Where one `/v1/upload` body is written while it arrives (`UploadSink`); the production `FileUploadSink` writes `<id>.<ext>.part`, 0600/`O_EXCL`, renamed on completion |
+| `RPCConnectionReader.swift` | Per-connection read loop and limits (idle/head timeouts, body size caps, max connections) for `DebugRPCServer`, including the streamed-to-disk path for `/v1/upload` |
+| `RPCRequestFraming.swift` | Pure request-head framing decisions (where the head ends, the `/v1/upload` streaming exception) with no sockets, so every rule is testable without a connection |
 | `RPCResourceMetrics.swift` | JSON-serializable resource-usage snapshot of the running process, backs `GET /metrics` |
 | `JobStatusDTO.swift` | Wire + persisted shape for `GET /v1/jobs/<id>` (live or terminal job status, result paths, and optional Notion page details) |
 | `EchoDetectionDTO.swift` | The echo verdict in machine-readable form and what was done about it, on `JobStatusDTO.echo` and the persisted job |
@@ -1018,7 +1053,7 @@ AppSettings (UserDefaults)
 | LiveCaptionsGate.strategy | Pure static function — call directly with any input combination, no controller needed |
 | AppNotifying | `notifier` parameter in `AppState.init` (`SilentNotifier` default, `RecordingNotifier` in tests) |
 | BadgeKind.compute | Pure static function — call directly with any input combination, no WatchLoop needed |
-| DebugRPCServer | Out-of-process inspection via HTTP. Debug endpoints: `GET /state /healthz /metrics /screenshot`, `POST /action/openSettings /action/closeSettings`. Versioned automation API under `/v1` (`POST /v1/transcribe`, `POST /v1/jobs`, `GET /v1/jobs/<id>`, `GET`/`POST /v1/jobs/<id>/naming`, `POST /v1/jobs/<id>/naming/skip`, `POST /v1/jobs/<id>/notes/retry`, `POST /v1/jobs/notes/retry`, `POST /v1/jobs/notes/generate`, `GET`/`POST /v1/watch`, `GET`/`POST /v1/record`); see `docs/automation-api.md`. `#if !APPSTORE`; started by the Settings toggle or the env flag. `boundPort` exposes OS-assigned port for in-process integration tests. `tools/mt-cli/` is the matching inspection CLI. `scripts/test_rpc.sh` is a live smoketest (build + launch + drive + assert). |
+| DebugRPCServer | Out-of-process inspection via HTTP. Debug endpoints: `GET /state /healthz /metrics /screenshot /log`, `POST /action/openSettings /action/closeSettings`. Versioned automation API under `/v1` (`POST /v1/upload`, `POST /v1/transcribe`, `POST /v1/jobs`, `GET /v1/jobs/<id>`, `GET`/`POST /v1/jobs/<id>/naming`, `POST /v1/jobs/<id>/naming/skip`, `POST /v1/jobs/<id>/notes/retry`, `POST /v1/jobs/notes/retry`, `POST /v1/jobs/notes/generate`, `GET`/`POST /v1/watch`, `GET`/`POST /v1/record`); see `docs/automation-api.md`. `#if !APPSTORE`; started by the Settings toggle or the env flag. `boundPort` exposes OS-assigned port for in-process integration tests. `tools/mt-cli/` is the matching inspection CLI. `scripts/test_rpc.sh` is a live smoketest (build + launch + drive + assert). |
 
 ---
 
@@ -1058,7 +1093,7 @@ The overlay lives over the *currently active* animation (idle, recording, transc
 | **General** | Startup · Mode · Apps to Watch · Detection | `settings` | — |
 | **Audio** | Microphone (device, start muted, mute mic shortcut) · VAD · Echo · Per-Channel Indicator | `settings` | `audioDevices` |
 | **Transcription** | Engine + per-engine options + status + idle-model retention + Storage (leftover WhisperKit models in `Documents`) | `settings`, three engines | — |
-| **Speakers** | Diarization · Speaker Identity · Known Voices · Recognition Stats · Experimental: Diarization Tuning | `settings`, `recognitionStatsLog`, `enrollmentDiarizerFactory` | `knownVoicesSheet` |
+| **Speakers** | Diarization · Speaker Naming · Speaker Identity · Known Voices · Recognition Stats · Processing Stats · Experimental: Diarization Tuning | `settings`, `recognitionStatsLog`, `stageTimingLog`, `enrollmentDiarizerFactory` | `knownVoicesSheet` |
 | **Output** | Output Folder · Notion · Recording Storage (FLAC toggle, Compress Existing Recordings, Keep combined recording, Export Combined Recording) · Recording Retention · Meeting Notes (language, output toggles) · Meeting Notes Templates · AI Provider · Connection Settings (endpoint, key, Advanced) | `settings`, `templateStore` | `claudeBinaries` (#if !APPSTORE), connection-test state, `availableModels`; the templates section keeps its state in `ProtocolTemplatesModel` |
 | **Advanced** | Permissions · Diagnostics | — | `micPermission`, `screenRecordingOK`, `accessibilityOK` |
 | **About** | Build identity · Dependencies · Updates | `settings`, `updateChecker?` | — |
