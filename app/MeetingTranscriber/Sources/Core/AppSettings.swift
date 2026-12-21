@@ -344,6 +344,21 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         didSet { defaults.set(micMuteHotkey.flatMap { try? JSONEncoder().encode($0) }, forKey: "micMuteHotkey") }
     }
 
+    /// The one global shortcut held by the app: press it, then an action's
+    /// second key. Off when nil.
+    package var menuShortcutPrefix: GlobalHotkey? {
+        didSet { defaults.set(try? JSONEncoder().encode(menuShortcutPrefix), forKey: "menuShortcutPrefix") }
+    }
+
+    /// Second keys for the menu-bar actions, keyed by
+    /// `MenuShortcutAction.rawValue`. Each is a key with no modifiers, held
+    /// only while the prefix waits for it. Seeded from each action's default
+    /// on the first launch; a cleared action is absent, and the stored
+    /// dictionary is written on the first edit.
+    package var menuShortcutKeys: [String: GlobalHotkey] {
+        didSet { defaults.set(try? JSONEncoder().encode(menuShortcutKeys), forKey: "menuShortcutKeys") }
+    }
+
     /// Whether recordings lift the built-in mic when another app's voice
     /// processing leaves it in its quiet raw array state (issue #1090).
     /// Default on. Read when a recording starts, like the other capture options.
@@ -1101,6 +1116,24 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         perChannelIndicatorEnabled = defaults.bool(forKey: "perChannelIndicatorEnabled", default: true)
         startRecordingsMicMuted = defaults.bool(forKey: "startRecordingsMicMuted", default: false)
         micMuteHotkey = defaults.data(forKey: "micMuteHotkey").flatMap { try? JSONDecoder().decode(GlobalHotkey.self, from: $0) }
+        if let data = defaults.data(forKey: "menuShortcutPrefix") {
+            menuShortcutPrefix = (try? JSONDecoder().decode(GlobalHotkey?.self, from: data)) ?? nil
+        } else {
+            // An existing mic-mute shortcut wins over the default prefix, so
+            // the first launch after this feature does not silently break the
+            // user's chosen mute key.
+            let micMute = defaults.data(forKey: "micMuteHotkey")
+                .flatMap { try? JSONDecoder().decode(GlobalHotkey.self, from: $0) }
+            menuShortcutPrefix = MenuShortcutAction.defaultPrefix.flatMap { prefix in
+                micMute?.isSameCombination(as: prefix) == true ? nil : prefix
+            }
+        }
+        if let data = defaults.data(forKey: "menuShortcutKeys"),
+           let stored = try? JSONDecoder().decode([String: GlobalHotkey].self, from: data) {
+            menuShortcutKeys = stored
+        } else {
+            menuShortcutKeys = Self.defaultMenuShortcutKeys()
+        }
         silentTrackWatchdogEnabled = defaults.bool(forKey: "silentTrackWatchdogEnabled", default: false)
         boostQuietBuiltInMic = defaults.bool(forKey: "boostQuietBuiltInMic", default: true)
         liveTranscriptionEnabled = defaults.bool(forKey: "liveTranscriptionEnabled", default: false)

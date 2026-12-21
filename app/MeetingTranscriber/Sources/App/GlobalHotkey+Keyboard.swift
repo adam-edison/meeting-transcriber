@@ -9,15 +9,8 @@ private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "GlobalH
 /// Capturing a combination from a key event, and the function-key and reserved
 /// shortcut tables the capture and `conflict(with:)` check against.
 extension GlobalHotkey {
-    /// F1 to F20 in order. By key code, because arrows, Home and End carry the
-    /// `.function` flag too.
-    static let functionKeyCodes = [
-        kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10,
-        kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20,
-    ].map(UInt32.init)
-
     /// F13 to F20 have no job of their own on a Mac keyboard, so they need no modifier.
-    static let spareFunctionKeyCodes = Set(functionKeyCodes.suffix(8))
+    static let spareFunctionKeyCodes = Set(GlobalHotkey.functionKeyCodes.suffix(8))
 
     /// Common two-modifier shortcuts of macOS and its apps (hide others, minimise
     /// all, close all, inspector, full screen, lock screen, emoji picker), each
@@ -174,9 +167,17 @@ protocol HotkeyRegistering: AnyObject {
 /// permission: an `NSEvent` global monitor would need the Accessibility grant.
 @MainActor
 final class GlobalHotkeyRegistrar: HotkeyRegistering {
+    private let carbonID: UInt32
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
     private var action: (() -> Void)?
+
+    /// - Parameter id: Distinguishes this registration from another hotkey in
+    ///   the same process. Every handler hears every press, and only the one
+    ///   whose id matches runs.
+    init(id: UInt32 = GlobalHotkey.carbonID) {
+        carbonID = id
+    }
 
     /// False when the system refused the combination. Another app holding it is
     /// not such a case; see `GlobalHotkey.conflict(with:)`.
@@ -195,17 +196,20 @@ final class GlobalHotkeyRegistrar: HotkeyRegistering {
                     nil, MemoryLayout<EventHotKeyID>.size, nil, &pressed,
                 )
                 // Every hotkey press in the process arrives here; only this registration's is ours.
-                guard let context, read == noErr, pressed.signature == GlobalHotkey.carbonSignature,
-                      pressed.id == GlobalHotkey.carbonID else { return OSStatus(eventNotHandledErr) }
+                guard let context, read == noErr else { return OSStatus(eventNotHandledErr) }
 
-                let registrar = Unmanaged<GlobalHotkeyRegistrar>.fromOpaque(context).takeUnretainedValue()
                 // Carbon delivers on the main thread's event loop.
-                MainActor.assumeIsolated { registrar.action?() }
-                return noErr
+                return MainActor.assumeIsolated {
+                    let registrar = Unmanaged<GlobalHotkeyRegistrar>.fromOpaque(context).takeUnretainedValue()
+                    guard pressed.signature == GlobalHotkey.carbonSignature,
+                          pressed.id == registrar.carbonID else { return OSStatus(eventNotHandledErr) }
+                    registrar.action?()
+                    return noErr
+                }
             },
             1, &eventType, Unmanaged.passUnretained(self).toOpaque(), &handlerRef,
         )
-        let id = EventHotKeyID(signature: GlobalHotkey.carbonSignature, id: GlobalHotkey.carbonID)
+        let id = EventHotKeyID(signature: GlobalHotkey.carbonSignature, id: carbonID)
         let status = RegisterEventHotKey(
             hotkey.keyCode, hotkey.carbonModifiers, id, GetEventDispatcherTarget(), 0, &hotKeyRef,
         )

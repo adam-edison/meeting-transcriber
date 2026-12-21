@@ -27,6 +27,16 @@ package enum A11yID {
     package static let boostQuietBuiltInMicToggle = "boostQuietBuiltInMicToggle"
     package static let micMuteHotkeyButton = "micMuteHotkeyButton"
     package static let micMuteHotkeyConflict = "micMuteHotkeyConflict"
+    /// Settings → General → Shortcuts: the prefix row and one second-key row per action.
+    package static let menuShortcutPrefixButton = "menuShortcutPrefixButton"
+    package static let menuShortcutPrefixConflict = "menuShortcutPrefixConflict"
+    package static func menuShortcutButton(_ action: MenuShortcutAction) -> String {
+        "menuShortcutButton-\(action.rawValue)"
+    }
+
+    package static func menuShortcutConflict(_ action: MenuShortcutAction) -> String {
+        "menuShortcutConflict-\(action.rawValue)"
+    }
     package static let watchBrowserToggle = "watchBrowserToggle"
     package static let watchSlackToggle = "watchSlackToggle"
     package static let watchDiscordToggle = "watchDiscordToggle"

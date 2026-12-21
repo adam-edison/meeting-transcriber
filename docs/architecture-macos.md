@@ -157,6 +157,7 @@ belongs lower, or the part that needs it belongs higher.
 | `AppState.swift` | `@Observable @MainActor` composition root — wires the concern controllers (`engines`, `watching`, `pipeline`, `permissions`, `channelHealth`, `liveTranscription`, `rpcController`) and exposes the derived UI state (badge, status label) rather than owning it |
 | `AppNotifying.swift` | The notification seam (`notify`, the browser-meeting consent prompt, notification visibility) that keeps AppKit out of the watch loop and pipeline; `NotificationManager` is the real one, `SilentNotifier` the no-op |
 | `AppState+MicMute.swift` | Mic-mute state and actions, hoisted out of the menu-bar body to stay under its type-check budget |
+| `AppState+MenuShortcuts.swift` | Starts the chorded global menu shortcuts and maps each action to the app's own method or scene notification |
 | `AppState+LiveCaptions.swift` | Caption overlay visibility, what defers a caption re-warm or keeps the engine loaded, and the standalone-captions menu item |
 | `AppState+Termination.swift` | What a quit waits for (see `TerminationFlush`), reading `watching` and `pipeline` at quit time |
 | `LivenessMarker.swift` | Process-lifetime marker (issue #703): written at launch, touched once a minute, removed by a clean AppKit quit; the next launch reads it as `PreviousExit` to tell a crash, kill or power loss from a quit, which the per-recording marker cannot do for an idle app |
@@ -170,10 +171,12 @@ belongs lower, or the part that needs it belongs higher.
 | `AudioImportTypes.swift` | File types offered by the batch-import and voice-enrollment `NSOpenPanel`s — single source of truth so the ffmpeg-gated vs. natively-decoded format lists stay pinned and testable |
 | `A11yID.swift` | Shared accessibility-identifier namespace — one constant per control, referenced by the view modifier, ViewInspector tests, and the `/ui/press` allowlist |
 | `SettingsView.swift` | Settings window — `NavigationSplitView` shell (sidebar of tabs) hosting eight topic-grouped sub-views in `Sources/App/Settings/` |
-| `Settings/GeneralSettingsView.swift` | Startup (Launch at login, Start watching when the app opens = `AppSettings.autoWatch`) · Mode (Record-only) · Apps to Watch (Teams/Zoom/Webex/Browser/WeChat/Tencent Meeting/FaceTime/WhatsApp/Slack/Discord) · Detection (Poll Interval, Grace Period) |
+| `Settings/GeneralSettingsView.swift` | Startup (Launch at login, Start watching when the app opens = `AppSettings.autoWatch`) · Mode (Record-only) · Apps to Watch (Teams/Zoom/Webex/Browser/WeChat/Tencent Meeting/FaceTime/WhatsApp/Slack/Discord) · Detection (Poll Interval, Grace Period) · Shortcuts (the global shortcut prefix and one single-key recorder per menu action) |
 | `Settings/AudioSettingsView.swift` | Microphone (device, start muted, mute mic shortcut) · VAD (enabled + threshold) · Echo · Per-Channel Indicator |
 | `Settings/LiveTranscriptFileSettings.swift` | Captions settings rows for the live transcript file: the toggle, its hover help and the folder button |
-| `Settings/MicMuteHotkeyRow.swift` | Settings row that captures the shortcut toggling mic mute during a recording |
+| `Settings/HotkeyRecorderRow.swift` | Reusable Settings row that captures one global shortcut, refuses system/common or already-taken combinations, and offers Clear |
+| `Settings/ChordKeyRecorderRow.swift` | Settings row that captures the single second key of a chord action, refusing modifiers and keys already taken |
+| `Settings/MicMuteHotkeyRow.swift` | The Audio tab's mic-mute shortcut row, a preset of `HotkeyRecorderRow` |
 | `Settings/TranscriptionSettingsView.swift` | ASR engine picker · engine-specific options · model status · Vocabulary section |
 | `Settings/TranscriptionSettingsView+Text.swift` | The pane's vocabulary help texts |
 | `Settings/CohereSettingsRows.swift` | Cohere's variant picker with its measured hint, the Beta note, the 14-language picker and the warning for a stored language Cohere does not support |
@@ -555,8 +558,11 @@ belongs lower, or the part that needs it belongs higher.
 | `TranscriberStatus.swift` | Status + state enum models |
 | `AppPaths.swift` | Centralized path constants (ipcDir, dataDir, logSubsystem, speakersDB) |
 | `AXHelper.swift` | Shared accessibility API helper (used by ParticipantReader) |
-| `GlobalHotkey.swift` | A key combination that works while another app is frontmost: the stored shape `AppSettings` persists |
-| `GlobalHotkey+Keyboard.swift` | Capturing a combination from a key event, the conflict rules, and the Carbon registrar that holds the mic-mute shortcut (needs no permission) |
+| `GlobalHotkey.swift` | A key combination that works while another app is frontmost: the stored shape `AppSettings` persists, including the single-key chord form |
+| `GlobalHotkey+Keyboard.swift` | Capturing a combination from a key event, the conflict rules, and the Carbon registrar that holds one registered hotkey by id (needs no permission) |
+| `MenuShortcutAction.swift` | The menu-bar actions with configurable second keys, their defaults, the default shortcut prefix, and unique Carbon ids |
+| `MenuShortcutController.swift` | Registers the shortcut prefix in Carbon, holds the second keys only while the prefix waits, and reports a refused prefix |
+| `MenuShortcutOverlay.swift` | The small panel that lists the second keys and their actions while the shortcut prefix waits |
 | `NotificationManager.swift` | macOS notifications |
 | `SilentNotifier.swift` | No-op notifier for CLI targets and tests that don't need notifications |
 | `NotificationUrgency.swift` | How urgently a notification must reach the user — two cases (vs. the five `UNNotificationInterruptionLevel` offers) mapped to whether a given notification should pierce Focus |

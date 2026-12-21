@@ -93,6 +93,8 @@ struct GeneralSettingsView: View {
                     Text("seconds").foregroundStyle(.secondary)
                 }
             }
+
+            shortcutsSection
         }
         .formStyle(.grouped)
         // macOS owns the login-item status and the user can change it in System
@@ -102,6 +104,38 @@ struct GeneralSettingsView: View {
         .onAppear { loginItem?.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             loginItem?.refresh()
+        }
+    }
+
+    private var shortcutsSection: some View {
+        Section("Shortcuts") {
+            Text(
+                "Press the shortcut prefix, then the key of an action. The prefix is the only global shortcut "
+                    + "this app holds. A small overlay shows the keys while it waits. "
+                    + "Click a shortcut to record a new one, or Clear to turn it off. Mute Mic Shortcut is in the Audio tab.",
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            HotkeyRecorderRow(
+                title: "Shortcut Prefix",
+                hotkey: $settings.menuShortcutPrefix,
+                takenBy: { settings.menuPrefixConflict($0) },
+                buttonIdentifier: A11yID.menuShortcutPrefixButton,
+                conflictIdentifier: A11yID.menuShortcutPrefixConflict,
+                help: "Works from any app. Needs two of ⌘, ⌃ and ⌥, one with a function key, or F13 to F20 alone; common app and macOS shortcuts are refused.",
+            )
+            ForEach(MenuShortcutAction.allCases) { action in
+                ChordKeyRecorderRow(
+                    title: action.title,
+                    key: Binding(
+                        get: { settings.menuChordKey(for: action) },
+                        set: { settings.setMenuChordKey($0, for: action) },
+                    ),
+                    takenBy: { settings.menuChordKeyConflict($0, action: action) },
+                    buttonIdentifier: A11yID.menuShortcutButton(action),
+                    conflictIdentifier: A11yID.menuShortcutConflict(action),
+                )
+            }
         }
     }
 

@@ -22,14 +22,8 @@ struct MenuBarView: View {
     var isMicMuted = false
     /// Non-nil while a recording with an open microphone is running.
     var onToggleMicMute: (() -> Void)?
-    /// The global shortcut, which replaces the item's default when one is set.
+    /// The global shortcut configured for mic mute; shown on the item, held by Carbon.
     var micMuteShortcut: KeyboardShortcut?
-
-    /// Free by default: "Record Microphone" holds ⌘M, and is hidden while recording.
-    var micMuteItemShortcut: KeyboardShortcut {
-        micMuteShortcut ?? KeyboardShortcut("m")
-    }
-
     let onOpenProtocol: (JobOpenTarget) -> Void
     let onOpenProtocolsFolder: () -> Void
     let onOpenSettings: () -> Void
@@ -202,7 +196,6 @@ struct MenuBarView: View {
                 Label("Start Watching", systemImage: "play.fill")
             }
         }
-        .keyboardShortcut("s")
 
         if let onToggleMicMute {
             Button {
@@ -214,7 +207,7 @@ struct MenuBarView: View {
                     Label("Mute Mic in Recording", systemImage: "mic.slash.fill")
                 }
             }
-            .keyboardShortcut(micMuteItemShortcut)
+            .menuShortcut(micMuteShortcut)
             .help("Only affects this recording. People on the call can still hear you.")
         }
 
@@ -224,14 +217,12 @@ struct MenuBarView: View {
             } label: {
                 Label("Stop Recording", systemImage: "stop.circle.fill")
             }
-            .keyboardShortcut(".")
         } else if state != .recording {
             Button {
                 onRecordMicrophone()
             } label: {
                 Label("Record Microphone", systemImage: "mic.circle")
             }
-            .keyboardShortcut("m")
             .disabled(!microphoneAvailability.allowsStart)
             .help(microphoneAvailability.disabledReason ?? "Record the system microphone, with no app audio")
 
@@ -240,7 +231,6 @@ struct MenuBarView: View {
             } label: {
                 Label("Record App...", systemImage: "record.circle")
             }
-            .keyboardShortcut("r")
         }
 
         standaloneCaptionsButton
@@ -251,7 +241,6 @@ struct MenuBarView: View {
             } label: {
                 Label("Name Speakers...", systemImage: "person.2.fill")
             }
-            .keyboardShortcut("n")
         }
 
         Button {
@@ -259,7 +248,6 @@ struct MenuBarView: View {
         } label: {
             Label("Process Audio/Video Files...", systemImage: "doc.badge.plus")
         }
-        .keyboardShortcut("p")
 
         // Not in the App Store build: the notes are written next to the picked
         // file, and the sandbox grants the picked file only, not its folder.
@@ -279,7 +267,6 @@ struct MenuBarView: View {
         } label: {
             Label(standaloneCaptions.title, systemImage: standaloneCaptions.isOn ? "captions.bubble.fill" : "captions.bubble")
         }
-        .keyboardShortcut("l")
         .disabled(standaloneCaptions.disabledReason != nil)
         .help(standaloneCaptions.disabledReason ?? "Show live captions of the chosen app without recording")
         .accessibilityIdentifier(A11yID.menuStandaloneCaptionsToggle)
@@ -319,7 +306,6 @@ struct MenuBarView: View {
             } label: {
                 Label(target.lastProtocolLabel, systemImage: target.systemImage)
             }
-            .keyboardShortcut("o")
         }
 
         Button {
@@ -356,7 +342,6 @@ struct MenuBarView: View {
         } label: {
             Label("Settings...", systemImage: "gear")
         }
-        .keyboardShortcut(",")
     }
 
     private var quitButton: some View {
@@ -365,7 +350,6 @@ struct MenuBarView: View {
         } label: {
             Text("Quit")
         }
-        .keyboardShortcut("q")
     }
 
     // MARK: - Helpers
@@ -455,6 +439,20 @@ struct MenuBarView: View {
             Text(job.warnings.joined(separator: "; "))
         } else {
             Text(job.state.label)
+        }
+    }
+}
+
+/// Shows a menu item's configured global shortcut as its label. Passing nil
+/// leaves the item with no key equivalent, so no shortcut is advertised that
+/// the app does not actually hold.
+private extension View {
+    @ViewBuilder
+    func menuShortcut(_ shortcut: KeyboardShortcut?) -> some View {
+        if let shortcut {
+            keyboardShortcut(shortcut)
+        } else {
+            self
         }
     }
 }

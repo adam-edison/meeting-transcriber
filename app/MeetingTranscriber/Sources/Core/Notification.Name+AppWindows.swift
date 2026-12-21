@@ -6,4 +6,5 @@ package extension Notification.Name {
     static let showSpeakerNaming = Notification.Name("showSpeakerNaming")
     static let showSettings = Notification.Name("showSettings")
     static let closeSettings = Notification.Name("closeSettings")
+    static let showRecordApp = Notification.Name("showRecordApp")
 }
